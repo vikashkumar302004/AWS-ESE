@@ -1,20 +1,27 @@
-# KIET Information Technology Department website
+# KIET Information Technology department website
 
-Student-built static website for the B.Tech DevOps Engineering ESE project. It uses HTML5, CSS3 and vanilla JavaScript. It is an academic demonstration and is not an official KIET University website.
+[Production](https://d2pm9fqd2amfl8.cloudfront.net/) · [Staging](https://d1ldavvdi29fnj.cloudfront.net/) · [CampusFlow pipeline](../README.md)
 
-## Run locally
+I built this academic demonstration for my B.Tech DevOps end-semester project. I used HTML, CSS and vanilla JavaScript to present the department's programmes, faculty, labs, student clubs and achievements. KIET maintains its official website separately.
 
-Open `index.html` in a modern browser. For a local HTTP preview, open a terminal in this directory and run `python -m http.server 8000` if Python is already installed. Then visit `http://localhost:8000`. No dependency installation or build step is required.
+## How I preview a change
 
-Keep `index.html`, `style.css`, `script.js` and the `assets/` directory together. The layout, menu and section links work as a static site and are suitable for S3 website hosting behind CloudFront.
+I open [index.html](index.html) for a quick preview. To test the release layout, I run `npm ci` and `npm run build` from the repository root and open `dist/index.html`.
 
-## Sources and image assets
+| File | What I change here |
+| --- | --- |
+| [index.html](index.html) | Page content, links and section structure |
+| [style.css](style.css) | Typography, layout and responsive styles |
+| [script.js](script.js) | Menu behaviour and page interactions |
+| [assets/](assets/) | Local copies of the logo, campus photographs, faculty portraits and other images |
 
-Department facts, program details, faculty names and roles, pathways, laboratory and centre descriptions, club summaries, event titles, achievements and contact information come from KIET’s official pages:
+Before I approve a release, I check the mobile menu, section links, images and contact information on staging. I compare the revision in the page source with the commit shown by CodePipeline.
+
+## Sources and credits
+
+I used KIET's published department information and credited the university as the source of the logo, photographs and club marks. I kept the images in this folder so the site can serve them through CloudFront.
 
 - [KIET University](https://www.kiet.edu/)
 - [B.Tech Information Technology](https://www.kiet.edu/programs/b-tech/it/)
 - [IT faculty](https://www.kiet.edu/programs/engineering/it/faculty/)
 - [KIET contact information](https://www.kiet.edu/contact-us/)
-
-Official KIET logo, campus banner, faculty photographs, club marks, laboratory and centre images, event photographs and achievement images are stored locally in `assets/`. No faculty images were generated.
