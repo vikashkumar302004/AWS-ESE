@@ -1,0 +1,1 @@
+{"name":"campusflow","version":"1.0.0","private":true,"scripts":{"build":"node build.cjs"},"dependencies":{"esbuild":"0.28.2"}}

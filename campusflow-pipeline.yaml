@@ -1,0 +1,466 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: CampusFlow GitHub main to staged and approved CloudFront releases
+Parameters:
+  ConnectionId:
+    Type: String
+    AllowedPattern: "[a-f0-9-]{36}"
+  StagingId:
+    Type: String
+    AllowedPattern: "[A-Z0-9]{8,20}"
+  ProductionId:
+    Type: String
+    AllowedPattern: "[A-Z0-9]{8,20}"
+Rules:
+  DistinctDistributions:
+    Assertions:
+      - Assert:
+          Fn::Not:
+            - Fn::Equals:
+                - Ref: StagingId
+                - Ref: ProductionId
+        AssertDescription: Choose separate staging and production IDs.
+Resources:
+  Artifacts:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Status: Enabled
+            ExpirationInDays: 30
+  BuildLog:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/codebuild/CampusFlow-Build
+      RetentionInDays: 14
+  BuildRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: codebuild.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: CampusFlow
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetBucketLocation
+                  - s3:GetBucketVersioning
+                  - s3:GetBucketAcl
+                Resource:
+                  Fn::GetAtt:
+                    - Artifacts
+                    - Arn
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:GetObjectVersion
+                Resource:
+                  Fn::Sub: ${Artifacts.Arn}/*
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  Fn::Sub: arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/CampusFlow-Build:*
+              - Effect: Allow
+                Action:
+                  - s3:PutObject
+                Resource:
+                  Fn::Sub: ${Artifacts.Arn}/*
+  BuildProject:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: CampusFlow-Build
+      ServiceRole:
+        Fn::GetAtt:
+          - BuildRole
+          - Arn
+      TimeoutInMinutes: 20
+      Artifacts:
+        Type: CODEPIPELINE
+      Source:
+        Type: CODEPIPELINE
+        BuildSpec: |
+          version: "0.2"
+          phases:
+            build:
+              on-failure: ABORT
+              commands:
+                - npm ci --ignore-scripts --no-fund --no-audit --include=optional
+                - npm run build
+          artifacts:
+            base-directory: dist
+            files:
+              - "**/*"
+      Environment:
+        Type: LINUX_CONTAINER
+        ComputeType: BUILD_GENERAL1_SMALL
+        Image: aws/codebuild/standard:7.0
+        EnvironmentVariables: []
+      LogsConfig:
+        CloudWatchLogs:
+          Status: ENABLED
+          GroupName:
+            Ref: BuildLog
+  StagingLog:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/codebuild/CampusFlow-Staging
+      RetentionInDays: 14
+  StagingRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: codebuild.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: CampusFlow
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetBucketLocation
+                  - s3:GetBucketVersioning
+                  - s3:GetBucketAcl
+                Resource:
+                  Fn::GetAtt:
+                    - Artifacts
+                    - Arn
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:GetObjectVersion
+                Resource:
+                  Fn::Sub: ${Artifacts.Arn}/*
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  Fn::Sub: arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/CampusFlow-Staging:*
+              - Effect: Allow
+                Action:
+                  - s3:ListBucket
+                Resource:
+                  Fn::Sub: arn:aws:s3:::campusflow-${AWS::AccountId}-staging
+              - Effect: Allow
+                Action:
+                  - s3:PutObject
+                Resource:
+                  Fn::Sub: arn:aws:s3:::campusflow-${AWS::AccountId}-staging/*
+              - Effect: Allow
+                Action:
+                  - cloudfront:GetDistribution
+                  - cloudfront:CreateInvalidation
+                  - cloudfront:GetInvalidation
+                Resource:
+                  Fn::Sub: arn:aws:cloudfront::${AWS::AccountId}:distribution/${StagingId}
+  StagingProject:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: CampusFlow-Staging
+      ServiceRole:
+        Fn::GetAtt:
+          - StagingRole
+          - Arn
+      TimeoutInMinutes: 20
+      Artifacts:
+        Type: CODEPIPELINE
+      Source:
+        Type: CODEPIPELINE
+        BuildSpec: |
+          version: "0.2"
+          phases:
+            build:
+              on-failure: ABORT
+              commands:
+                - test -s index.html && test -s style.css && test -s script.js
+                - host=$(aws cloudfront get-distribution --id "$DIST_ID" --query Distribution.DomainName --output text)
+                - aws s3 cp --recursive . "s3://$BUCKET/" --exclude "*" --include "assets/*" --include "style.css" --include "script.js" --only-show-errors
+                - aws s3 cp index.html "s3://$BUCKET/index.html" --cache-control "no-cache" --only-show-errors
+                - inv=$(aws cloudfront create-invalidation --distribution-id "$DIST_ID" --paths "/*" --query Invalidation.Id --output text)
+                - aws cloudfront wait invalidation-completed --distribution-id "$DIST_ID" --id "$inv"
+                - curl -fsS --retry 3 "https://$host/" -o /tmp/deployed.html
+                - cmp index.html /tmp/deployed.html
+                - echo "Verified https://$host/"
+      Environment:
+        Type: LINUX_CONTAINER
+        ComputeType: BUILD_GENERAL1_SMALL
+        Image: aws/codebuild/standard:7.0
+        EnvironmentVariables:
+          - Name: BUCKET
+            Value:
+              Fn::Sub: campusflow-${AWS::AccountId}-staging
+          - Name: DIST_ID
+            Value:
+              Ref: StagingId
+      LogsConfig:
+        CloudWatchLogs:
+          Status: ENABLED
+          GroupName:
+            Ref: StagingLog
+  ProductionLog:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/codebuild/CampusFlow-Production
+      RetentionInDays: 14
+  ProductionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: codebuild.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: CampusFlow
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetBucketLocation
+                  - s3:GetBucketVersioning
+                  - s3:GetBucketAcl
+                Resource:
+                  Fn::GetAtt:
+                    - Artifacts
+                    - Arn
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:GetObjectVersion
+                Resource:
+                  Fn::Sub: ${Artifacts.Arn}/*
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  Fn::Sub: arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/CampusFlow-Production:*
+              - Effect: Allow
+                Action:
+                  - s3:ListBucket
+                Resource:
+                  Fn::Sub: arn:aws:s3:::campusflow-${AWS::AccountId}-production
+              - Effect: Allow
+                Action:
+                  - s3:PutObject
+                Resource:
+                  Fn::Sub: arn:aws:s3:::campusflow-${AWS::AccountId}-production/*
+              - Effect: Allow
+                Action:
+                  - cloudfront:GetDistribution
+                  - cloudfront:CreateInvalidation
+                  - cloudfront:GetInvalidation
+                Resource:
+                  Fn::Sub: arn:aws:cloudfront::${AWS::AccountId}:distribution/${ProductionId}
+  ProductionProject:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: CampusFlow-Production
+      ServiceRole:
+        Fn::GetAtt:
+          - ProductionRole
+          - Arn
+      TimeoutInMinutes: 20
+      Artifacts:
+        Type: CODEPIPELINE
+      Source:
+        Type: CODEPIPELINE
+        BuildSpec: |
+          version: "0.2"
+          phases:
+            build:
+              on-failure: ABORT
+              commands:
+                - test -s index.html && test -s style.css && test -s script.js
+                - host=$(aws cloudfront get-distribution --id "$DIST_ID" --query Distribution.DomainName --output text)
+                - aws s3 cp --recursive . "s3://$BUCKET/" --exclude "*" --include "assets/*" --include "style.css" --include "script.js" --only-show-errors
+                - aws s3 cp index.html "s3://$BUCKET/index.html" --cache-control "no-cache" --only-show-errors
+                - inv=$(aws cloudfront create-invalidation --distribution-id "$DIST_ID" --paths "/*" --query Invalidation.Id --output text)
+                - aws cloudfront wait invalidation-completed --distribution-id "$DIST_ID" --id "$inv"
+                - curl -fsS --retry 3 "https://$host/" -o /tmp/deployed.html
+                - cmp index.html /tmp/deployed.html
+                - echo "Verified https://$host/"
+      Environment:
+        Type: LINUX_CONTAINER
+        ComputeType: BUILD_GENERAL1_SMALL
+        Image: aws/codebuild/standard:7.0
+        EnvironmentVariables:
+          - Name: BUCKET
+            Value:
+              Fn::Sub: campusflow-${AWS::AccountId}-production
+          - Name: DIST_ID
+            Value:
+              Ref: ProductionId
+      LogsConfig:
+        CloudWatchLogs:
+          Status: ENABLED
+          GroupName:
+            Ref: ProductionLog
+  PipelineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: codepipeline.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: CampusFlow
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetBucketLocation
+                  - s3:GetBucketVersioning
+                  - s3:GetBucketAcl
+                Resource:
+                  Fn::GetAtt:
+                    - Artifacts
+                    - Arn
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:GetObjectVersion
+                Resource:
+                  Fn::Sub: ${Artifacts.Arn}/*
+              - Effect: Allow
+                Action:
+                  - s3:PutObject
+                Resource:
+                  Fn::Sub: ${Artifacts.Arn}/*
+              - Effect: Allow
+                Action:
+                  - codeconnections:UseConnection
+                  - codestar-connections:UseConnection
+                Resource:
+                  Fn::Sub: arn:aws:codeconnections:${AWS::Region}:${AWS::AccountId}:connection/${ConnectionId}
+              - Effect: Allow
+                Action:
+                  - codebuild:StartBuild
+                  - codebuild:BatchGetBuilds
+                Resource:
+                  - Fn::GetAtt:
+                      - BuildProject
+                      - Arn
+                  - Fn::GetAtt:
+                      - StagingProject
+                      - Arn
+                  - Fn::GetAtt:
+                      - ProductionProject
+                      - Arn
+  Pipeline:
+    Type: AWS::CodePipeline::Pipeline
+    Properties:
+      Name: CampusFlow
+      PipelineType: V2
+      ExecutionMode: QUEUED
+      RoleArn:
+        Fn::GetAtt:
+          - PipelineRole
+          - Arn
+      ArtifactStore:
+        Type: S3
+        Location:
+          Ref: Artifacts
+      Stages:
+        - Name: Source
+          Actions:
+            - Name: Source
+              ActionTypeId:
+                Owner: AWS
+                Version: "1"
+                Category: Source
+                Provider: CodeStarSourceConnection
+              Configuration:
+                ConnectionArn:
+                  Fn::Sub: arn:aws:codeconnections:${AWS::Region}:${AWS::AccountId}:connection/${ConnectionId}
+                FullRepositoryId: vikashkumar302004/AWS-ESE
+                BranchName: main
+                DetectChanges: "true"
+              OutputArtifacts:
+                - Name: SourceZip
+              Namespace: Git
+        - Name: Build
+          Actions:
+            - Name: Build
+              ActionTypeId:
+                Owner: AWS
+                Version: "1"
+                Category: Build
+                Provider: CodeBuild
+              Configuration:
+                ProjectName:
+                  Ref: BuildProject
+                EnvironmentVariables: '[{"name":"REVISION","value":"#{Git.CommitId}","type":"PLAINTEXT"}]'
+              InputArtifacts:
+                - Name: SourceZip
+              OutputArtifacts:
+                - Name: Release
+        - Name: Staging
+          Actions:
+            - Name: Staging
+              ActionTypeId:
+                Owner: AWS
+                Version: "1"
+                Category: Build
+                Provider: CodeBuild
+              Configuration:
+                ProjectName:
+                  Ref: StagingProject
+              InputArtifacts:
+                - Name: Release
+        - Name: Approval
+          Actions:
+            - Name: Approval
+              ActionTypeId:
+                Owner: AWS
+                Version: "1"
+                Category: Approval
+                Provider: Manual
+              Configuration:
+                CustomData: "Review the staging site for commit #{Git.CommitId} before releasing to production."
+        - Name: Production
+          Actions:
+            - Name: Production
+              ActionTypeId:
+                Owner: AWS
+                Version: "1"
+                Category: Build
+                Provider: CodeBuild
+              Configuration:
+                ProjectName:
+                  Ref: ProductionProject
+              InputArtifacts:
+                - Name: Release
+Outputs:
+  PipelineName:
+    Value:
+      Ref: Pipeline
