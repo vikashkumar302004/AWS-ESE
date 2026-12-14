@@ -50,7 +50,7 @@ for host in d1ldavvdi29fnj.cloudfront.net d2pm9fqd2amfl8.cloudfront.net; do
 done
 ```
 
-While approval is pending, I expect staging to show the new commit and production to show the previous one. Even a documentation change demonstrates this because the build inserts the source commit ID into the page. After approval, I expect both revisions to match.
+I check the Executions tab in CodePipeline for the new commit ID and the trigger that started the run. While approval is pending, I expect staging to show the new commit and production to show the previous one. Even a documentation change demonstrates this because the build inserts the source commit ID into the page. After approval, I expect both revisions to match.
 
 ## How I run the project
 
@@ -79,7 +79,7 @@ I use the following sequence for a fresh deployment with an authorized AWS sessi
    terraform -chdir=infra output sites
    ```
 
-2. I connect the GitHub repository through AWS CodeConnections in Mumbai (`ap-south-1`) and wait for the connection to become available.
+2. I install AWS Connector for GitHub with access to this repository. I connect the GitHub repository through AWS CodeConnections in Mumbai (`ap-south-1`) and wait for the connection to become available.
 3. I create the `CampusFlow-CICD` stack with the [CloudFormation template](campusflow-pipeline.yaml) in the same region. I review the IAM roles and enter three parameters.
 
    | Parameter | Where I get the value |
